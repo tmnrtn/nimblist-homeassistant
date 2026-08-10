@@ -10,6 +10,16 @@ To ship a release: bump `version` in `custom_components/nimblist/manifest.json` 
 add the matching `## vX.Y.Z` section here, in the same PR. On merge, the monorepo's
 `sync-homeassistant.yml` tags the mirror and `release.yml` publishes these notes.
 
+## v0.2.1
+
+**No functional changes — the integration itself is identical to v0.2.0.** Nothing under
+`custom_components/` changed, so there's no need to hurry this update.
+
+This release exists to exercise the new automated release pipeline end to end: from here
+on, a version bump in `manifest.json` plus a section in this file is all it takes to
+publish, so releases follow merges instead of waiting on someone to remember. Repo-side
+only — a `release.yml` workflow and this changelog.
+
 ## v0.2.0
 
 Nimblist is now in the **HACS default store** — install it by opening HACS and
