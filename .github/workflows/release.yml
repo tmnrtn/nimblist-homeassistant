@@ -1,0 +1,98 @@
+name: Release
+
+# Runs in the public mirror repo (tmnrtn/nimblist-homeassistant). Like validate.yml,
+# this file lives under integrations/homeassistant/.github/ in the private monorepo so
+# it is NOT executed there — it is mirrored to the public repo's root.
+#
+# Triggered by the `v*` tag that sync-homeassistant.yml pushes when the manifest
+# version changes. HACS installs the latest RELEASE, so this is the step that
+# actually ships a change to users.
+#
+# The release is gated on validate.yml passing against the TAGGED commit: a red
+# hassfest/HACS/pytest run leaves the tag in place but publishes nothing, which is
+# the safe half-state (HACS ignores tags without releases).
+
+on:
+  push:
+    tags: ['v*']
+  # Manual re-run: dispatch it AT the tag (`gh workflow run release.yml --ref v0.2.0`).
+  # There's deliberately no "which tag?" input — the validate job below runs against
+  # the ref this workflow was called at, so an input could validate one commit and
+  # publish another.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    # Same checks as every push — no second definition to drift out of sync.
+    uses: ./.github/workflows/validate.yml
+
+  release:
+    name: Publish GitHub Release
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check the tag matches the manifest version
+        # The tag is what users install; the manifest is what Home Assistant reports
+        # in the UI and in diagnostics. If they disagree, someone bumped one of them
+        # by hand — stop rather than ship a build that misreports its own version.
+        run: |
+          set -e
+          if [ "${{ github.ref_type }}" != "tag" ]; then
+            echo "::error::release.yml must run at a tag ref (got ${{ github.ref }})."
+            exit 1
+          fi
+          TAG="${{ github.ref_name }}"
+          MANIFEST=$(python3 -c "import json;print(json.load(open('custom_components/nimblist/manifest.json'))['version'])")
+          if [ "$TAG" != "v$MANIFEST" ]; then
+            echo "::error::Tag $TAG does not match manifest version $MANIFEST."
+            exit 1
+          fi
+          echo "VERSION=$MANIFEST" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: Build release notes from CHANGELOG.md
+        # HACS shows these notes in the update dialog, so they're user-facing copy,
+        # not a commit dump — the mirror's history is all "sync: <sha>" anyway.
+        run: |
+          set -e
+          PREV=$(git tag --list 'v*' --sort=-v:refname | grep -v "^$TAG$" | head -1 || true)
+          {
+            if [ -f CHANGELOG.md ] && awk -v v="$VERSION" '$0 ~ "^## v"v"([^0-9.]|$)" {found=1} END {exit !found}' CHANGELOG.md; then
+              awk -v v="$VERSION" '
+                $0 ~ "^## v"v"([^0-9.]|$)" {inside=1; next}
+                inside && /^## / {exit}
+                inside {print}
+              ' CHANGELOG.md
+            else
+              echo "::warning::No '## v$VERSION' section in CHANGELOG.md — falling back to generic notes." >&2
+              echo "Release $TAG of the Nimblist Home Assistant integration."
+            fi
+            if [ -n "$PREV" ]; then
+              echo
+              echo "**Full changelog:** https://github.com/${GITHUB_REPOSITORY}/compare/${PREV}...${TAG}"
+            fi
+          } > release-notes.md
+          cat release-notes.md
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — updating its notes."
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "$TAG" --notes-file release-notes.md
+          fi
+          echo "### Published [$TAG](https://github.com/${GITHUB_REPOSITORY}/releases/tag/$TAG)" >> "$GITHUB_STEP_SUMMARY"

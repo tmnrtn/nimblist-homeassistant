@@ -7,8 +7,12 @@ name: Validate
 
 on:
   push:
+    # Branches only — tag pushes are validated by release.yml, which calls this
+    # workflow via workflow_call. Without the filter both would run on every tag.
+    branches: ['**']
   pull_request:
   workflow_dispatch:
+  workflow_call:
   schedule:
     - cron: "0 4 * * 1"
 
