@@ -1,7 +1,7 @@
 # Nimblist — Home Assistant integration
 
 [![Validate](https://github.com/tmnrtn/nimblist-homeassistant/actions/workflows/validate.yml/badge.svg)](https://github.com/tmnrtn/nimblist-homeassistant/actions/workflows/validate.yml)
-[![hacs](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz)
+[![hacs](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://hacs.xyz)
 
 Expose your [Nimblist](https://nimblist.app) shopping lists as Home Assistant
 **`todo`** entities — view and edit them from dashboards, automations, scripts,
@@ -39,9 +39,12 @@ Alongside your shopping lists, the integration exposes your household pantry:
 
 ### HACS (recommended)
 
-1. In Home Assistant, go to **HACS → ⋮ → Custom repositories**.
-2. Add `https://github.com/tmnrtn/nimblist-homeassistant` with category **Integration**.
-3. Install **Nimblist**, then **restart Home Assistant**.
+Nimblist is in the **HACS default store**, so there's no custom repository to add:
+
+1. In Home Assistant, open **HACS** and search for **Nimblist**.
+2. Install it, then **restart Home Assistant**.
+
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=tmnrtn&repository=nimblist-homeassistant&category=integration)
 
 ### Manual
 
