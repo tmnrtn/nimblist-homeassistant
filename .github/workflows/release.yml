@@ -65,22 +65,28 @@ jobs:
         run: |
           set -e
           PREV=$(git tag --list 'v*' --sort=-v:refname | grep -v "^$TAG$" | head -1 || true)
-          {
-            if [ -f CHANGELOG.md ] && awk -v v="$VERSION" '$0 ~ "^## v"v"([^0-9.]|$)" {found=1} END {exit !found}' CHANGELOG.md; then
-              awk -v v="$VERSION" '
-                $0 ~ "^## v"v"([^0-9.]|$)" {inside=1; next}
-                inside && /^## / {exit}
-                inside {print}
-              ' CHANGELOG.md
-            else
-              echo "::warning::No '## v$VERSION' section in CHANGELOG.md — falling back to generic notes." >&2
-              echo "Release $TAG of the Nimblist Home Assistant integration."
-            fi
-            if [ -n "$PREV" ]; then
+          if [ -f CHANGELOG.md ] && awk -v v="$VERSION" '$0 ~ "^## v"v"([^0-9.]|$)" {found=1} END {exit !found}' CHANGELOG.md; then
+            awk -v v="$VERSION" '
+              $0 ~ "^## v"v"([^0-9.]|$)" {inside=1; next}
+              inside && /^## / {exit}
+              inside {print}
+            ' CHANGELOG.md > section.md
+          else
+            echo "::warning::No '## v$VERSION' section in CHANGELOG.md — falling back to generic notes."
+            echo "Release $TAG of the Nimblist Home Assistant integration." > section.md
+          fi
+          # Drop the blank lines the section picks up either side of its content (the
+          # one under the heading otherwise renders as an empty first line in the
+          # release body). `awk 'NF {p=1} p'` prints from the first non-blank line on;
+          # reversing around it does the same for the tail.
+          awk 'NF {p=1} p' section.md | tac | awk 'NF {p=1} p' | tac > release-notes.md
+          if [ -n "$PREV" ]; then
+            {
               echo
               echo "**Full changelog:** https://github.com/${GITHUB_REPOSITORY}/compare/${PREV}...${TAG}"
-            fi
-          } > release-notes.md
+            } >> release-notes.md
+          fi
+          cat -A release-notes.md | head -3   # show the leading bytes: no stray blank line
           cat release-notes.md
 
       - name: Publish
