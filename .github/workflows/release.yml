@@ -19,6 +19,12 @@ on:
   # There's deliberately no "which tag?" input — the validate job below runs against
   # the ref this workflow was called at, so an input could validate one commit and
   # publish another.
+  #
+  # CAVEAT: dispatching at a tag runs THIS FILE AS IT EXISTED AT THAT TAG, not the
+  # current one. So a later fix to the notes generation below can't be applied to an
+  # already-published release by re-dispatching it — the old tag re-runs the old code.
+  # It takes effect from the next tag on; to correct a published body before then, use
+  # `gh release edit <tag> --notes-file <file>`. (Learned the hard way on v0.2.1.)
   workflow_dispatch:
 
 permissions:
