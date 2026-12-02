@@ -10,6 +10,21 @@ To ship a release: bump `version` in `custom_components/nimblist/manifest.json` 
 add the matching `## vX.Y.Z` section here, in the same PR. On merge, the monorepo's
 `sync-homeassistant.yml` tags the mirror and `release.yml` publishes these notes.
 
+## v0.2.2
+
+### Fixed
+
+- **Deleted lists no longer linger in Home Assistant.** A list you delete in Nimblist is
+  now removed from Home Assistant for good, instead of coming back as an "unavailable"
+  to-do entity after a restart.
+- **Ghost lists from before this update are cleaned up automatically.** On startup the
+  integration removes any Nimblist list entities whose list no longer exists — including
+  lists deleted while Home Assistant was offline. Nothing to do on your side.
+- A temporary outage or an empty reply from Nimblist no longer counts as "every list was
+  deleted": your list entities just go unavailable until the next successful update, and
+  nothing is removed — so entity IDs you've renamed, and the automations using them, stay
+  intact.
+
 ## v0.2.1
 
 **No functional changes — the integration itself is identical to v0.2.0.** Nothing under

@@ -52,6 +52,30 @@ async def test_get_lists_returns_payload(
     assert await _client(hass).async_get_lists() == lists
 
 
+async def test_get_lists_empty_array_is_valid(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    # A genuine `[]` means the user has no lists — a successful, authoritative answer.
+    aioclient_mock.get(f"{BASE}/api/shoppinglists", json=[])
+
+    assert await _client(hass).async_get_lists() == []
+
+
+@pytest.mark.parametrize(
+    "mock_kwargs",
+    [{"status": 204}, {"json": {"error": "boom"}}],
+    ids=["empty-body", "not-a-list"],
+)
+async def test_get_lists_non_list_body_is_connection_error(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, mock_kwargs: dict
+) -> None:
+    # #1485: a missing/malformed body must not be read as "no lists" — the coordinator would then
+    # delete every list entity.
+    aioclient_mock.get(f"{BASE}/api/shoppinglists", **mock_kwargs)
+    with pytest.raises(NimblistConnectionError):
+        await _client(hass).async_get_lists()
+
+
 async def test_add_item_posts_expected_body(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:

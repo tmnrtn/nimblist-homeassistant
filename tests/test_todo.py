@@ -9,6 +9,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
@@ -37,15 +38,24 @@ def _lists_payload() -> list[dict[str, Any]]:
     ]
 
 
-async def _setup(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> MockConfigEntry:
-    aioclient_mock.get(LISTS_URL, json=_lists_payload())
-    aioclient_mock.get(PANTRY_URL, json=[])
-    entry = MockConfigEntry(
+def _entry() -> MockConfigEntry:
+    return MockConfigEntry(
         domain=DOMAIN,
         unique_id="u1",
         data={CONF_BASE_URL: BASE, CONF_API_TOKEN: "nbl_t"},
     )
-    entry.add_to_hass(hass)
+
+
+async def _setup(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entry: MockConfigEntry | None = None,
+) -> MockConfigEntry:
+    aioclient_mock.get(LISTS_URL, json=_lists_payload())
+    aioclient_mock.get(PANTRY_URL, json=[])
+    if entry is None:
+        entry = _entry()
+        entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     return entry
@@ -149,6 +159,106 @@ async def test_list_removal_removes_entity(
     await hass.async_block_till_done()
 
     assert hass.states.get(ENTITY_ID) is None
+
+
+async def test_list_deleted_while_running_removes_registry_entry(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    # #1485: removing only the live entity left the registry entry behind, so the list came
+    # back as an unavailable ghost after a restart. The registry entry must go too.
+    entry = await _setup(hass, aioclient_mock)
+    registry = er.async_get(hass)
+    assert registry.async_get(ENTITY_ID) is not None
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(LISTS_URL, json=[lst for lst in _lists_payload() if lst["id"] != "l1"])
+    aioclient_mock.get(PANTRY_URL, json=[])
+    await entry.runtime_data.lists_coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ENTITY_ID) is None
+    assert registry.async_get(ENTITY_ID) is None
+    assert registry.async_get_entity_id("todo", DOMAIN, "l1") is None
+    # The pantry entity is not a list and must survive the reconcile.
+    assert registry.async_get_entity_id("todo", DOMAIN, "u1_pantry") is not None
+
+    # A reload (~ a restart) does not resurrect it.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID) is None
+    assert registry.async_get_entity_id("todo", DOMAIN, "l1") is None
+
+
+async def test_list_deleted_while_offline_orphan_removed_at_setup(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    # #1485: a list deleted while HA was down was never seen by the running listener, so its
+    # registry entry was restored as an unavailable ghost on every start. Setup must reconcile
+    # the registry against the lists the API returns.
+    entry = _entry()
+    entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    orphan = registry.async_get_or_create(
+        "todo", DOMAIN, "deleted-list", config_entry=entry, suggested_object_id="old_list"
+    )
+    kept = registry.async_get_or_create(
+        "todo", DOMAIN, "l1", config_entry=entry, suggested_object_id="groceries"
+    )
+    # Another integration's todo entity is not ours to remove, whatever its unique id.
+    other_entry = MockConfigEntry(domain="other")
+    other_entry.add_to_hass(hass)
+    foreign = registry.async_get_or_create(
+        "todo", "other", "deleted-list", config_entry=other_entry
+    )
+
+    await _setup(hass, aioclient_mock, entry)
+
+    assert registry.async_get(orphan.entity_id) is None
+    assert hass.states.get(orphan.entity_id) is None
+    assert registry.async_get(kept.entity_id) is not None
+    assert hass.states.get(kept.entity_id) is not None
+    assert registry.async_get(foreign.entity_id) is not None
+    assert registry.async_get_entity_id("todo", DOMAIN, "u1_pantry") is not None
+    # Sensors belong to the same config entry and must be left alone.
+    assert any(
+        e.domain == "sensor" for e in er.async_entries_for_config_entry(registry, entry.entry_id)
+    )
+
+
+@pytest.mark.parametrize(
+    "mock_kwargs",
+    [
+        {"status": 500},
+        {"status": 204},  # empty body: a failed fetch, not "no lists"
+        {"json": {"error": "boom"}},  # not a list
+    ],
+    ids=["server-error", "empty-body", "malformed-body"],
+)
+async def test_failed_fetch_does_not_remove_entities(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, mock_kwargs: dict[str, Any]
+) -> None:
+    # #1485: a transient failure must never be read as "every list was deleted".
+    entry = await _setup(hass, aioclient_mock)
+    registry = er.async_get(hass)
+    coordinator = entry.runtime_data.lists_coordinator
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(LISTS_URL, **mock_kwargs)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    assert coordinator.last_update_success is False
+    assert registry.async_get(ENTITY_ID) is not None
+    state = hass.states.get(ENTITY_ID)
+    assert state is not None
+    assert state.state == "unavailable"
+
+    # Recovery: the next good poll brings the entity straight back.
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(LISTS_URL, json=_lists_payload())
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(ENTITY_ID).state == "1"
 
 
 async def test_update_swallows_conflict(

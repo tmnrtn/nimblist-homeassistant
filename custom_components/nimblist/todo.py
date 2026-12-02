@@ -14,8 +14,10 @@ from homeassistant.components.todo import (
     TodoListEntity,
     TodoListEntityFeature,
 )
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
@@ -43,10 +45,16 @@ async def async_setup_entry(
 ) -> None:
     """Set up the todo entities and keep them in sync with the lists."""
     coordinator = entry.runtime_data.lists_coordinator
+    entity_registry = er.async_get(hass)
+    pantry_unique_id = _pantry_unique_id(entry)
     known: dict[str, NimblistTodoListEntity] = {}
 
     @callback
     def _async_sync_entities() -> None:
+        # A failed poll keeps the previous data, but never reconcile against it: only a
+        # successful fetch is allowed to decide that a list is gone (#1485).
+        if not coordinator.last_update_success:
+            return
         current = set(coordinator.data)
         new = [
             NimblistTodoListEntity(coordinator, list_id)
@@ -56,16 +64,35 @@ async def async_setup_entry(
             known[entity.list_id] = entity
         if new:
             async_add_entities(new)
-        # Remove entities for lists that no longer exist.
         for list_id in set(known) - current:
-            entity = known.pop(list_id)
-            entity.hass.async_create_task(entity.async_remove(force_remove=True))
+            del known[list_id]
 
+        # Remove lists that no longer exist from the entity REGISTRY, not just from Home
+        # Assistant's state machine (#1485). Removing the registry entry also removes the
+        # live entity; removing only the entity (the old behaviour) left the registry entry
+        # behind, so the list came back as an unavailable ghost after every restart.
+        # Reconciling the whole config entry (rather than just ``known``) also catches
+        # lists deleted while Home Assistant was down, which this listener never saw.
+        for reg_entry in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+            if (
+                reg_entry.domain == Platform.TODO
+                and reg_entry.unique_id != pantry_unique_id
+                and reg_entry.unique_id not in current
+            ):
+                entity_registry.async_remove(reg_entry.entity_id)
+
+    # The config-entry first refresh has succeeded before a platform is set up, so this
+    # first pass reconciles against authoritative data.
     _async_sync_entities()
     entry.async_on_unload(coordinator.async_add_listener(_async_sync_entities))
 
     # A single, always-present stock entity for the household pantry.
     async_add_entities([NimblistPantryTodoEntity(entry.runtime_data.pantry_coordinator, entry)])
+
+
+def _pantry_unique_id(entry: NimblistConfigEntry) -> str:
+    """Unique id of the entry's single pantry stock entity."""
+    return f"{entry.unique_id or entry.entry_id}_pantry"
 
 
 class NimblistTodoListEntity(
@@ -239,7 +266,7 @@ class NimblistPantryTodoEntity(
     ) -> None:
         """Initialise the pantry stock entity."""
         super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.unique_id or entry.entry_id}_pantry"
+        self._attr_unique_id = _pantry_unique_id(entry)
 
     @property
     def available(self) -> bool:

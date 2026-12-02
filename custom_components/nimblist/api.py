@@ -90,8 +90,19 @@ class NimblistApiClient:
         return await self._request("GET", "/api/auth/userinfo")
 
     async def async_get_lists(self) -> list[dict[str, Any]]:
-        """Return every shopping list (each with its ``items``)."""
-        return await self._request("GET", "/api/shoppinglists") or []
+        """Return every shopping list (each with its ``items``).
+
+        Anything but a JSON array (an empty 204 / ``null`` body, an error object) is a
+        failed fetch, not "the user has no lists": the coordinator reconciles entities
+        against this result, so treating a malformed reply as ``[]`` would delete every
+        list entity (#1485). A genuine ``[]`` is still a valid, successful answer.
+        """
+        lists = await self._request("GET", "/api/shoppinglists")
+        if not isinstance(lists, list):
+            raise NimblistConnectionError(
+                f"Unexpected response for GET /api/shoppinglists: {type(lists).__name__}"
+            )
+        return lists
 
     async def async_add_item(
         self, list_id: str, name: str, *, quantity: str | None = None, checked: bool = False
