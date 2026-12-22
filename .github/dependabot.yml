@@ -1,0 +1,19 @@
+# Added by the weekly dependency-maintenance job (homelab repo,
+# scripts/python/dependency-maintenance.py): proposes dependency updates as PRs. The job
+# merges low-risk ones on Saturdays once CI passes; majors are left for review.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      pip-minor-patch:
+        update-types: [minor, patch]
